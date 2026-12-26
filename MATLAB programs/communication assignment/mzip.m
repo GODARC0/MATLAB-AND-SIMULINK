@@ -1,11 +1,10 @@
-
 function mzip(option, infile, outfile)
 % MZIP - LZW-based file compression utility
 %
 % Usage:
-%   mzip('c', 'input.txt', 'output.mzip')
-%   mzip('d', 'input.mzip', 'restored.txt')
-%   mzip('i', 'input.mzip')
+%   mzip('c', 'input.txt', 'output.lzw')
+%   mzip('d', 'input.lzw', 'restored.txt')
+%   mzip('i', 'input.lzw')
 %
 % Options:
 %   c = Compress
@@ -289,6 +288,15 @@ function mzip(option, infile, outfile)
                       'Not a valid mzip file.');
             end
 
+            % Verify that the file size matches the header
+            expectedBytes = 3 * floor(double(numCodes)/2) ...
+                          + 2 * mod(double(numCodes), 2);
+
+            if compressedSize - 8 ~= expectedBytes
+                error('mzip:invalidFile', ...
+                      'Not a valid mzip file (size does not match header).');
+            end
+
             %% Calculate compression statistics
 
             originalSize = double(originalSize);
@@ -327,6 +335,140 @@ function mzip(option, infile, outfile)
             end
 
             fprintf('=================================\n');
+
+    end
+
+end
+
+
+% =========================================================
+% LOCAL FUNCTION 1: PACK 12-BIT CODES
+% =========================================================
+
+function bytes = pack12(codes)
+
+    % Number of input codes
+    n = numel(codes);
+
+    %% STEP 1: Preallocate output byte array
+
+    % Two codes require 3 bytes.
+    % One remaining code requires 2 bytes.
+    totalBytes = 3 * floor(n/2) + 2 * mod(n,2);
+
+    bytes = zeros(1, totalBytes, 'uint8');
+
+    % Output array index
+    p = 1;
+
+    %% STEP 2: Process two codes at a time
+
+    i = 1;
+
+    while i <= n
+
+        % First 12-bit code
+        A = codes(i);
+
+        % Byte 1: Upper 8 bits of A
+        byte1 = floor(A / 16);
+
+        if i + 1 <= n
+
+            % Second 12-bit code
+            B = codes(i + 1);
+
+            % Byte 2: Lower 4 bits of A + upper 4 bits of B
+            byte2 = mod(A, 16) * 16 + floor(B / 256);
+
+            % Byte 3: Lower 8 bits of B
+            byte3 = mod(B, 256);
+
+            %% Write three bytes directly
+
+            bytes(p)     = uint8(byte1);
+            bytes(p + 1) = uint8(byte2);
+            bytes(p + 2) = uint8(byte3);
+
+            % Move output index forward by 3
+            p = p + 3;
+
+        else
+
+            % Odd number of codes: only A remains.
+
+            % Byte 2: Lower 4 bits of A followed by 4 zero bits
+            byte2 = mod(A, 16) * 16;
+
+            %% Write final two bytes
+
+            bytes(p)     = uint8(byte1);
+            bytes(p + 1) = uint8(byte2);
+
+            % Move output index forward by 2
+            p = p + 2;
+
+        end
+
+        % Move to next pair of codes
+        i = i + 2;
+
+    end
+
+end
+
+
+% =========================================================
+% LOCAL FUNCTION 2: UNPACK 12-BIT CODES
+% =========================================================
+
+function codes = unpack12(bytes, ncodes)
+
+    % Initialize output array
+    codes = zeros(1, ncodes);
+
+    % Byte position
+    j = 1;
+
+    % Code position
+    i = 1;
+
+    while i <= ncodes
+
+        % Read first byte
+        byte1 = double(bytes(j));
+
+        % Read second byte
+        byte2 = double(bytes(j + 1));
+
+        % Reconstruct first 12-bit code
+        A = byte1 * 16 + floor(byte2 / 16);
+
+        codes(i) = A;
+
+        if i + 1 <= ncodes
+
+            % Read third byte
+            byte3 = double(bytes(j + 2));
+
+            % Reconstruct second 12-bit code
+            B = mod(byte2, 16) * 256 + byte3;
+
+            codes(i + 1) = B;
+
+            % Three bytes consumed
+            j = j + 3;
+
+        else
+
+            % Odd number of codes:
+            % Only two bytes consumed
+            j = j + 2;
+
+        end
+
+        % Move to the next pair
+        i = i + 2;
 
     end
 
